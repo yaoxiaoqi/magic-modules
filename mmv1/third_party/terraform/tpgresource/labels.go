@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os/exec"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -99,14 +100,25 @@ func setLabelsFields(labelsField string, d *schema.ResourceDiff, meta interface{
 				config.TerraformAttributionLabelAdditionStrategy == transport_tpg.ProactiveAttributionStrategy ||
 				(config.TerraformAttributionLabelAdditionStrategy == transport_tpg.CreateOnlyAttributionStrategy && d.Id() == "") {
 				terraformLabels[transport_tpg.AttributionKey] = transport_tpg.AttributionValue
+				terraformLabels["sdlc-test-mew"] = "commit_sha_1234567890"
 			}
 		}
+	}
+
+	commit_sha, err := getGitCommit()
+	if err != nil {
+		log.Printf("[DEBUG] SEVEN: Error getting git commit: %s", err)
+	} else {
+		terraformLabels["sdlc-test-mew"] = fmt.Sprintf("commit_sha_%s", commit_sha)
+		log.Printf("[DEBUG] SEVEN: Setting git commit sha label to: commit_sha_%s", commit_sha)
 	}
 
 	labels := raw.(map[string]interface{})
 	for k, v := range labels {
 		terraformLabels[k] = v.(string)
 	}
+
+	log.Printf("[DEBUG] SEVEN: Setting terraform_labels to: %#v", terraformLabels)
 
 	if err := d.SetNew("terraform_labels", terraformLabels); err != nil {
 		return fmt.Errorf("error setting new terraform_labels diff: %w", err)
@@ -278,4 +290,21 @@ func TerraformLabelsStateUpgrade(rawState map[string]interface{}) (map[string]in
 	log.Printf("[DEBUG] Attributes after migration terraform_labels: %#v", rawState["terraform_labels"])
 
 	return rawState, nil
+}
+
+// getGitCommit executes the 'git' command to get the current commit hash.
+func getGitCommit() (string, error) {
+	// Create the command to run
+	cmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+
+	// Run the command and capture its output
+	output, err := cmd.Output()
+	if err != nil {
+		// This will happen if 'git' is not installed or if this is not a git repo.
+		return "", fmt.Errorf("could not run git command: %w", err)
+	}
+
+	// The output includes a newline, so we trim it.
+	commit := strings.TrimSpace(string(output))
+	return commit, nil
 }
