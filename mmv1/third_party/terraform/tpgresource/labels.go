@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	transport_tpg "github.com/hashicorp/terraform-provider-google/google/transport"
 )
+
+const gitDir = ".git"
 
 // SetLabels is called in the READ method of the resources to set
 // the field "labels" and "terraform_labels" in the state based on the labels field in the configuration.
@@ -294,17 +297,38 @@ func TerraformLabelsStateUpgrade(rawState map[string]interface{}) (map[string]in
 
 // getGitCommit executes the 'git' command to get the current commit hash.
 func getGitCommit() (string, error) {
-	// Create the command to run
-	cmd := exec.Command("git", "rev-parse", "--short", "HEAD")
-
-	// Run the command and capture its output
-	output, err := cmd.Output()
-	if err != nil {
-		// This will happen if 'git' is not installed or if this is not a git repo.
-		return "", fmt.Errorf("could not run git command: %w", err)
+	// Check if .git directory exists
+	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
+		return "", fmt.Errorf("can't find .git in the current directory")
 	}
 
-	// The output includes a newline, so we trim it.
-	commit := strings.TrimSpace(string(output))
-	return commit, nil
+	headPath := filepath.Join(gitDir, "HEAD")
+	headBytes, err := os.ReadFile(headPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read HEAD file: %w", err)
+	}
+
+	headContent := strings.TrimSpace(string(headBytes))
+
+	// Check if HEAD is a symbolic reference (points to a branch)
+	if strings.HasPrefix(headContent, "ref: ") {
+		refPath := strings.TrimPrefix(headContent, "ref: ")
+		fullRefPath := filepath.Join(gitDir, refPath)
+		shaBytes, err := os.ReadFile(fullRefPath)
+		if err == nil {
+			// Found the SHA in the ref file.
+			commitSHA := strings.TrimSpace(string(shaBytes))
+			if len(commitSHA) >= 7 {
+				commitSHA = commitSHA[:7]
+			}
+			return commitSHA, nil
+		}
+		return "", fmt.Errorf("failed to read ref file %s: %w", fullRefPath, err)
+	} else {
+		// It's a detached HEAD. The content of HEAD is the SHA.
+		if len(headContent) >= 7 {
+			headContent = headContent[:7]
+		}
+		return headContent, nil
+	}
 }
